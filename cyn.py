@@ -1,3 +1,4 @@
+import argparse
 import os
 import cv2
 import numpy as np
@@ -5,9 +6,10 @@ import ffmpeg
 
 from scipy.io import wavfile
 from scipy.signal import find_peaks
+from math import floor
 
 
-def capture_stream(video_stream_url, output_filename, duration=30):
+def capture_stream(video_stream_url, output_filename, duration):
     try:
         input_stream = ffmpeg.input(video_stream_url)
         ffmpeg.output(input_stream, output_filename, t=duration).run()
@@ -16,41 +18,16 @@ def capture_stream(video_stream_url, output_filename, duration=30):
         return False
     return True
 
-def analyze_video(video_file):
-    cap = cv2.VideoCapture(video_file)
-    fps = int(cap.get(cv2.CAP_PROP_FPS))
-    frame_height, frame_width = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    region_start = (frame_width // 2 - 10, frame_height // 2 - 10)
-    region_end = (frame_width // 2 + 10, frame_height // 2 + 10)
-    frame_count = 0
-    rectangles_timestamps = []
-    
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            break
-
-        region = frame[region_start[1]:region_end[1], region_start[0]:region_end[0]]
-        gray_region = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
-        if np.mean(gray_region) > 200:
-            timestamp_video = frame_count / fps
-            rectangles_timestamps.append({"marker": frame_count, "timestamp": timestamp_video})
-
-        frame_count += 1
-
-    cap.release()
-    return rectangles_timestamps
-
 def detect_visual_markers(video_path):
     cap = cv2.VideoCapture(video_path)
     fps = int(cap.get(cv2.CAP_PROP_FPS))
     frame_height, frame_width = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
 
-    # Define the region where the dot appears (you might need to adjust these based on your video)
     region_start = (frame_width//2 - 10, frame_height//2 - 10)
     region_end = (frame_width//2 + 10, frame_height//2 + 10)
 
     visual_markers = []
+    visual_markers_timestamps = []
 
     ret, frame = cap.read()
     frame_count = 0
@@ -61,7 +38,7 @@ def detect_visual_markers(video_path):
 
         if np.mean(gray_region) > 200:
             timestamp = frame_count / fps
-            # visual_markers.append(timestamp)
+            visual_markers_timestamps.append(timestamp)
             visual_markers.append({"frame": frame_count, "timestamp": timestamp})
         
         frame_count += 1
@@ -70,54 +47,17 @@ def detect_visual_markers(video_path):
     cap.release()
     print("visual markers: ", visual_markers)
     print(len(visual_markers))
-    return visual_markers
+    return visual_markers_timestamps
 
-def detect_audio_markers(audio_path):
+def detect_sound_markers(audio_path):
     sample_rate, data = wavfile.read(audio_path)
-    print("sample rate: ", sample_rate)
-    audio_duration = len(data) / sample_rate
-    print("audio_duration ", audio_duration)
+    # audio_duration = len(data) / sample_rate
     data = np.mean(data, axis=1)
     peaks, _ = find_peaks(data, height=20000)
-
     audio_markers = [p/sample_rate for p in peaks]
-    # print("audio markers: ", audio_markers)
-    # print(len(audio_markers))
-
+    if not audio_markers:
+        raise Exception("No audio markers found") 
     return audio_markers
-
-# def calculate_desynchronization(visual_markers, audio_markers):
-#     desyncs = []
-#
-#     for v in visual_markers:
-#         closest_audio_marker = min(audio_markers, key=lambda x:abs(x-v))
-#         desync = closest_audio_marker - v
-#         desyncs.append(desync)
-#         audio_markers.remove(closest_audio_marker)
-#
-#     return desync
-
-def calculate_desynchronization(visual_markers, audio_markers):
-    desync_data = []
-
-    for visual_marker in visual_markers:
-        closest_audio_marker = min(audio_markers, key=lambda x: abs(x - visual_marker["timestamp"]))
-        desync = closest_audio_marker - visual_marker["timestamp"]
-        desync_data.append({"video_marker": visual_marker["timestamp"], "audio_marker": closest_audio_marker, "desync": desync})
-        audio_markers.remove(closest_audio_marker)
-    
-    return desync_data
-
-def clean_up_markers(markers, threshold=0.4):
-    cleaned_markers = []
-    previous_marker = 0.0
-
-    for marker in markers:
-        if marker - previous_marker > threshold:
-            cleaned_markers.append(marker)
-            previous_marker = marker
-    rounded_audio_markers = [round(marker, 6) for marker in cleaned_markers]
-    return rounded_audio_markers
 
 def compress_markers(markers, gap_threshold=0.4):
     compressed_markers = [markers[0]]  # start with the first marker
@@ -125,45 +65,73 @@ def compress_markers(markers, gap_threshold=0.4):
     for i in range(1, len(markers)):
         if markers[i] - markers[i-1] > gap_threshold:
             compressed_markers.append(markers[i])
-    rounded_audio_markers = [round(marker, 6) for marker in compressed_markers]
-    print(rounded_audio_markers)
-    print(len(rounded_audio_markers))
-    return rounded_audio_markers
+    rounded_markers = [round(marker, 6) for marker in compressed_markers]
+    return rounded_markers
 
-def main(video_stream_url):
+def calculate_desync(visual_markers, sound_markers):
+    desync_data = []
+    for visual_marker in visual_markers:
+        try:
+            closest_sound_marker = min(sound_markers, key=lambda x: abs(x - visual_marker))
+        except ValueError:
+            closest_sound_marker = None
+        if closest_sound_marker:
+            desync = closest_sound_marker - visual_marker
+            desync_data.append({"visual_marker": visual_marker, "sound_marker": closest_sound_marker, "desync": desync})
+            sound_markers.remove(closest_sound_marker)
+        else:
+            continue
+    return desync_data
+
+def main(stream_url, duration):
     output_video_file = "output/output_video.mp4"
     output_audio_file = "output/output_audio.wav"
 
-    if not capture_stream(video_stream_url, output_video_file):
+    if not capture_stream(stream_url, output_video_file, duration):
         return
 
     ffmpeg.input(output_video_file).output(output_audio_file).run()
     visual_markers = detect_visual_markers(output_video_file)
-    audio_markers = detect_audio_markers(output_audio_file)
+    sound_markers = detect_sound_markers(output_audio_file)
 
-    # cleaned_markers = clean_up_markers(audio_markers)
-    compressed_markers = compress_markers(audio_markers)
-    # print(cleaned_markers)
-    # print(len(cleaned_markers))
-    # desyncs = calculate_desynchronization(visual_markers, cleaned_markers)
-    # for i, desync in enumerate(desyncs):
-    #     print(f"Desynchronization at marker {i+1}: {desync:.4f} seconds.")
-    desyncs = calculate_desynchronization(visual_markers, compressed_markers)
+    compressed_sound_markers = compress_markers(sound_markers)
+    compressed_visual_markers = compress_markers(visual_markers)
+    print("Detected visual markers", compressed_visual_markers, "len", len(compressed_visual_markers))
+    print("Detected sound markers", compressed_sound_markers, "len", len(compressed_sound_markers))
+
+    print("---------------------------------------------------------------------------------------------------")
+    # desyncs = calculate_desynchronization(compressed_visual_markers, compressed_audio_markers)
+    # for data in desyncs:
+    #     print(f"Desynchronization at frame {data['frame']}, video timestamp {data['video_marker']}, audio timestamp {data['sound_marker"]}: {data['desync']:.6f} seconds.")
+        
+    desyncs = calculate_desync(compressed_visual_markers, compressed_sound_markers)  
+    print()
     for data in desyncs:
-        print(f"Desynchronization at frame {data['video_marker']}: {data['desync']:.6f} seconds.")
+        miliseconds = floor(data['desync'] * 1000)
+        print(f"Visual marker: {data['visual_marker']:>10}   Sound marker: {data['sound_marker']:>10}       Desync: {data['desync']:.6f} seconds ({miliseconds} miliseconds)")
+
 
 if __name__ == "__main__":
-    video_stream_url = "samples/blip.mp4"
-    # video_stream_url = "tcp://23.20.90.14:4444"
-    main(video_stream_url)
+    parser = argparse.ArgumentParser(description='Process video stream for desynchronization checks.')
+    
+    parser.add_argument('-i', '--input', dest='stream_url', required=True, 
+                        help='Specify the video stream URL or file path (e.g. -i tcp://23.20.90.14:4444 or -i samples/1080_30.mp4)')
+    
+    parser.add_argument('-d', '--duration', dest='duration', type=int, default=30,
+                        help='Specify the duration (in seconds) for processing.')
 
+    args = parser.parse_args()
+    
+    main(args.stream_url, args.duration)
+
+    # clean up
     if os.path.exists("output/output_video.mp4"):
         os.remove("output/output_video.mp4")
     else:
-        print("The output video file does not exist")
+        print("Can't clean up, temp video file does not exist")
     if os.path.exists("output/output_audio.wav"):
         os.remove("output/output_audio.wav")
     else:
-        print("The output audio file does not exist")
+        print("Can't clean up, audio file does not exist")
 
 
