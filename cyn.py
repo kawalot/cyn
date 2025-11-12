@@ -124,9 +124,6 @@ def main(stream_url, duration):
     The threshold of acceptability is about 90 ms to –185 ms on the average, with respect to perfect
     lip-sync.''')
     print("------------------------------------------------------------------------------------------------------")
-    # desyncs = calculate_desynchronization(compressed_visual_markers, compressed_audio_markers)
-    # for data in desyncs:
-    #     print(f"Desynchronization at frame {data['frame']}, video timestamp {data['video_marker']}, audio timestamp {data['sound_marker"]}: {data['desync']:.6f} seconds.")
         
     desyncs = calculate_desync(compressed_visual_markers, compressed_sound_markers)  
     print()
@@ -142,7 +139,7 @@ def main(stream_url, duration):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description='Process video stream for desynchronization checks.')
+    parser = argparse.ArgumentParser(description='Cyn - the A/V synchronization test for the pre-processed (see samples/) video stream/file')
     
     parser.add_argument('-i', '--input', dest='stream_url', required=True, 
                         help='Specify the video stream URL or file path (e.g. -i tcp://23.20.90.14:4444 or -i samples/1080_30.mp4)')
@@ -154,13 +151,14 @@ if __name__ == "__main__":
     
     main(args.stream_url, args.duration)
 
-    # if os.path.exists("output/output_video.mp4"):
-    #     os.remove("output/output_video.mp4")
-    # else:
-    #     print("Can't clean up, temp video file does not exist")
-    # if os.path.exists("output/output_audio.wav"):
-    #     os.remove("output/output_audio.wav")
-    # else:
-    #     print("Can't clean up, audio file does not exist")
+    # Cleanup
+    if os.path.exists("output/output_video.mp4"):
+        os.remove("output/output_video.mp4")
+    else:
+        print("Can't clean up, temp video file doesn't exist")
+    if os.path.exists("output/output_audio.wav"):
+        os.remove("output/output_audio.wav")
+    else:
+        print("Can't clean up, temp audio file doesn't exist")
 
 
