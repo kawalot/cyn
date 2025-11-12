@@ -14,7 +14,7 @@ def capture_stream(video_stream_url, output_filename, duration):
         input_stream = ffmpeg.input(video_stream_url)
         ffmpeg.output(input_stream, output_filename, t=duration).run()
     except ffmpeg.Error as e:
-        print(e.stderr.decode())
+        print(e)
         return False
     return True
 
@@ -45,8 +45,9 @@ def detect_visual_markers(video_path):
         ret, frame = cap.read()
 
     cap.release()
-    print("visual markers: ", visual_markers)
-    print(len(visual_markers))
+    # print("visual markers: ", visual_markers)
+    # print(len(visual_markers))
+    print("Video params:", frame_width, frame_height, fps)
     return visual_markers_timestamps
 
 def detect_sound_markers(audio_path):
@@ -83,6 +84,22 @@ def calculate_desync(visual_markers, sound_markers):
             continue
     return desync_data
 
+def calculate_linear_regression_desynchronization(visual_markers, audio_markers):
+    x = np.array(visual_markers)
+    y = np.array(audio_markers)
+
+    # Ensure that we have the same number of visual and audio markers
+    if len(x) > len(y):
+        x = x[:len(y)]
+    elif len(x) < len(y):
+        y = y[:len(x)]
+
+    # Calculate the linear regression coefficients
+    A = np.vstack([x, np.ones(len(x))]).T
+    m, c = np.linalg.lstsq(A, y, rcond=None)[0]
+
+    return m, c
+
 def main(stream_url, duration):
     output_video_file = "output/output_video.mp4"
     output_audio_file = "output/output_audio.wav"
@@ -96,10 +113,17 @@ def main(stream_url, duration):
 
     compressed_sound_markers = compress_markers(sound_markers)
     compressed_visual_markers = compress_markers(visual_markers)
+    print()
     print("Detected visual markers", compressed_visual_markers, "len", len(compressed_visual_markers))
     print("Detected sound markers", compressed_sound_markers, "len", len(compressed_sound_markers))
 
-    print("---------------------------------------------------------------------------------------------------")
+    print("------------------------------------------------------------------------------------------------------")
+    print('''[ITU-R BT.1359] 
+    The threshold of detectability is about 45 ms to –125 ms (audio leading video is indicated as a
+    positive value; audio lagging behind video is indicated as a negative value).
+    The threshold of acceptability is about 90 ms to –185 ms on the average, with respect to perfect
+    lip-sync.''')
+    print("------------------------------------------------------------------------------------------------------")
     # desyncs = calculate_desynchronization(compressed_visual_markers, compressed_audio_markers)
     # for data in desyncs:
     #     print(f"Desynchronization at frame {data['frame']}, video timestamp {data['video_marker']}, audio timestamp {data['sound_marker"]}: {data['desync']:.6f} seconds.")
@@ -108,7 +132,13 @@ def main(stream_url, duration):
     print()
     for data in desyncs:
         miliseconds = floor(data['desync'] * 1000)
-        print(f"Visual marker: {data['visual_marker']:>10}   Sound marker: {data['sound_marker']:>10}       Desync: {data['desync']:.6f} seconds ({miliseconds} miliseconds)")
+        print(f"Visual marker: {data['visual_marker']:>10}   Sound marker: {data['sound_marker']:>10}       Desync: {data['desync']:>.6f} seconds ({miliseconds} miliseconds)")
+
+    # m, c = calculate_linear_regression_desynchronization(visual_markers, sound_markers)
+    #
+    print("------------------------------------------------------------------------------------------------------")
+    # print(f"The slope (m) of the regression line is: {m}")
+    # print(f"The intercept (c) of the regression line is: {c}")
 
 
 if __name__ == "__main__":
@@ -124,14 +154,13 @@ if __name__ == "__main__":
     
     main(args.stream_url, args.duration)
 
-    # clean up
-    if os.path.exists("output/output_video.mp4"):
-        os.remove("output/output_video.mp4")
-    else:
-        print("Can't clean up, temp video file does not exist")
-    if os.path.exists("output/output_audio.wav"):
-        os.remove("output/output_audio.wav")
-    else:
-        print("Can't clean up, audio file does not exist")
+    # if os.path.exists("output/output_video.mp4"):
+    #     os.remove("output/output_video.mp4")
+    # else:
+    #     print("Can't clean up, temp video file does not exist")
+    # if os.path.exists("output/output_audio.wav"):
+    #     os.remove("output/output_audio.wav")
+    # else:
+    #     print("Can't clean up, audio file does not exist")
 
 
